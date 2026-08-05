@@ -1,8 +1,16 @@
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use papercuts::cli::Cli;
 use papercuts::error::AppError;
 
 fn main() {
+    if std::env::args_os().nth(1).is_none() {
+		// If no arguments are provided, print the help message and exit with code 0.
+        let mut command = Cli::command();
+        let _ = command.print_help();
+        println!();
+        std::process::exit(0);
+    }
+
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => match error.kind() {
