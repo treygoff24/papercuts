@@ -1676,6 +1676,10 @@ fn structured_error_exit_matrix_and_help_exceptions() {
     assert!(help.status.success());
     assert!(help.stderr.is_empty());
     assert!(String::from_utf8_lossy(&help.stdout).contains("Usage:"));
+    let no_args = run(&[]);
+    assert!(no_args.status.success());
+    assert!(no_args.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&no_args.stdout).contains("Usage:"));
     let version = run(&["--version"]);
     assert!(version.status.success());
     assert_eq!(
