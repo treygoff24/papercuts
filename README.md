@@ -29,6 +29,7 @@ papercuts resolve pc_9f2c        # mark one fixed (unique ID prefix ok)
 papercuts resolve pc_9f2c pc_a81e # resolve several atomically
 papercuts add "tool failed" --cmd 'tool --flag' --exit 1 --stderr-file /tmp/stderr
 papercuts add "bad response" --evidence 'request_id=abc123'
+papercuts add "tool hung on stdin" --workaround 'redirected </dev/null'
 papercuts schema                # full machine contract — agents self-orient with this
 papercuts doctor                # validate the log file
 ```
@@ -37,6 +38,7 @@ papercuts doctor                # validate the log file
 - **Concurrency-safe**: multiple agents on one file are fine (advisory locking, atomic appends, self-healing torn lines).
 - **Deterministic**: content-addressed IDs, stable sort, reproducible-clock override for tests.
 - **Never rewrites history**: `resolve` appends an event; the log is a journal, not a database.
+- **Traceable**: every cut records `cwd` and `repo`, plus a `context` object captured automatically: git `HEAD` SHA and branch, and a session ID from `--session`, `PAPERCUTS_SESSION`, `T3CODE_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`. `--workaround` records what got the agent past the problem, so the next session can reuse it.
 - **Evidence is bounded and redacted**: `add` can attach a failed command (`--cmd`), exit status (`--exit`), UTF-8 stderr file (`--stderr-file`), or free-form note (`--evidence`). `--stderr-file` rejects non-regular files and inputs over 1 MiB before sanitized stderr is stored up to 4096 UTF-8 bytes. Redaction is best-effort, so never feed raw environment dumps.
 
 ## Give your agents the pen
@@ -54,7 +56,8 @@ misleading doc, a footgun config, a missing helper — file it before moving on:
 Don't stop working; file it and push through. Severity: minor (default) for
 annoyances, major for time sinks, blocker for hard walls. Run `papercuts schema`
 once if you need the full contract. Attach `--cmd`, `--exit`, or `--stderr-file`
-when filing tool failures; never feed raw environment dumps.
+when filing tool failures, and `--workaround` with what got you past it;
+never feed raw environment dumps.
 ```
 
 Then periodically: `papercuts list --format md` and fix what your agents keep tripping over.

@@ -69,6 +69,19 @@ pub struct AddArgs {
         help = "Additional evidence or filing note"
     )]
     pub evidence: Option<String>,
+    #[arg(
+        long,
+        allow_hyphen_values = true,
+        value_name = "TEXT",
+        help = "What got you past it, if anything"
+    )]
+    pub workaround: Option<String>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "Session or thread ID; defaults to PAPERCUTS_SESSION, T3CODE_THREAD_ID or CLAUDE_CODE_SESSION_ID"
+    )]
+    pub session: Option<String>,
     #[arg(long)]
     pub dry_run: bool,
 }

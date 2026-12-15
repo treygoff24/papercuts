@@ -2,7 +2,9 @@ use crate::cli::AddArgs;
 use crate::error::{AppError, AppResult};
 use crate::output::{self, Meta};
 use crate::store;
-use crate::{CutRecord, Evidence, compute_id, format_timestamp, resolve_agent};
+use crate::{
+    Context, CutRecord, Evidence, compute_id, format_timestamp, resolve_agent, resolve_session,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 #[cfg(not(unix))]
@@ -12,7 +14,8 @@ use std::fs::OpenOptions;
 use std::io::{IsTerminal, Read};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const STDERR_INPUT_LIMIT: u64 = 1024 * 1024;
 
@@ -58,6 +61,14 @@ pub fn run(args: AddArgs, file: Option<PathBuf>, pretty: bool, now: Timestamp) -
             "Pass a non-empty --agent NAME or set PAPERCUTS_AGENT.",
         ));
     }
+    let workaround = args
+        .workaround
+        .as_deref()
+        .map(|value| redact_and_truncate(value.trim(), 4096))
+        .filter(|value| !value.is_empty());
+    let cwd = std::env::current_dir()
+        .map_err(|error| AppError::from_io(error, std::path::Path::new(".")))?;
+    let context = capture_context(&cwd, resolved.repo.as_deref(), args.session);
     let mut tags = args.tags;
     tags.sort();
     let mut warnings = Vec::new();
@@ -70,16 +81,25 @@ pub fn run(args: AddArgs, file: Option<PathBuf>, pretty: bool, now: Timestamp) -
         text,
         tags,
         severity: args.severity,
-        cwd: std::env::current_dir()
-            .map_err(|error| AppError::from_io(error, std::path::Path::new(".")))?
-            .to_string_lossy()
-            .into_owned(),
+        cwd: cwd.to_string_lossy().into_owned(),
         repo: resolved
             .repo
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
         evidence,
+        workaround,
+        context,
     };
+    if resolved.repo.is_some()
+        && record
+            .context
+            .as_ref()
+            .is_none_or(|context| context.git_head.is_none())
+    {
+        warnings.push(
+            "git_context: inside a repo but `git rev-parse HEAD` failed; git_head and git_branch omitted".into(),
+        );
+    }
     let trimmed = record.text.trim_start();
     if trimmed.starts_with("RESOLUTION") || trimmed.starts_with("RESOLVED") {
         warnings.push(
@@ -123,6 +143,29 @@ pub fn run(args: AddArgs, file: Option<PathBuf>, pretty: bool, now: Timestamp) -
     output::write_success(AddData { changed, record }, pretty, meta)
         .map_err(|error| AppError::from_io(error, std::path::Path::new("stdout")))?;
     Ok(0)
+}
+
+fn capture_context(cwd: &Path, repo: Option<&Path>, session: Option<String>) -> Option<Context> {
+    let git = |args: &[&str]| -> Option<String> {
+        repo?;
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let value = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+        (output.status.success() && !value.is_empty()).then_some(value)
+    };
+    let context = Context {
+        git_head: git(&["rev-parse", "HEAD"]),
+        git_branch: git(&["symbolic-ref", "--short", "-q", "HEAD"]),
+        session: resolve_session(session).map(|value| truncate_utf8(&value, 256)),
+    };
+    (context.git_head.is_some() || context.git_branch.is_some() || context.session.is_some())
+        .then_some(context)
 }
 
 fn build_evidence(args: &AddArgs) -> AppResult<Option<Evidence>> {

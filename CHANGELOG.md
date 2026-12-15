@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Record what got an agent past a papercut with `add --workaround`; `list --format md` shows it under the cut.
+- Capture a `context` object on every new cut: git `HEAD` SHA and branch when inside a repo, and a session ID from `--session`, `PAPERCUTS_SESSION`, `T3CODE_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`. Both fields are optional, excluded from the ID, and omitted when empty, so existing logs and IDs are unchanged.
+
 ## [0.2.0] - 2026-07-16
 
 ### Added

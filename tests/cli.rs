@@ -25,6 +25,9 @@ fn command() -> Command {
         .env("PAPERCUTS_NOW", NOW)
         .env_remove("PAPERCUTS_FILE")
         .env_remove("PAPERCUTS_AGENT")
+        .env_remove("PAPERCUTS_SESSION")
+        .env_remove("T3CODE_THREAD_ID")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CLAUDECODE");
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("CODEX_")
@@ -148,6 +151,150 @@ fn add_evidence_flags_are_redacted_bounded_and_optional_fields_are_omitted() {
             .starts_with("stderr evidence file not found:")
     );
     assert!(missing.error.suggested_fix.contains("--stderr-file PATH"));
+}
+
+#[test]
+fn add_records_workaround_and_session_context() {
+    let temp = TempDir::new().unwrap();
+    let file = temp.path().join("cuts.jsonl");
+    let output = command()
+        .current_dir(temp.path())
+        .env("T3CODE_THREAD_ID", "8cd82df4-9175-4a9d-ab15-ead26cea4602")
+        .env("CLAUDE_CODE_SESSION_ID", "session-from-claude")
+        .arg("--file")
+        .arg(&file)
+        .args([
+            "add",
+            "tool hung",
+            "--workaround",
+            "--retry with </dev/null and api_key=sk_live_secret",
+        ])
+        .output()
+        .unwrap();
+    let added = success::<AddData>(&output);
+    let record = added.data.record;
+    let workaround = record.workaround.unwrap();
+    assert!(workaround.starts_with("--retry with </dev/null"));
+    assert!(!workaround.contains("sk_live_secret"));
+    assert_eq!(
+        record.context.unwrap().session.as_deref(),
+        Some("8cd82df4-9175-4a9d-ab15-ead26cea4602")
+    );
+
+    let output = command()
+        .current_dir(temp.path())
+        .env("PAPERCUTS_SESSION", "env-session")
+        .arg("--file")
+        .arg(&file)
+        .args(["add", "flag wins", "--session", "flag-session"])
+        .output()
+        .unwrap();
+    let record = success::<AddData>(&output).data.record;
+    assert_eq!(
+        record.context.unwrap().session.as_deref(),
+        Some("flag-session")
+    );
+
+    let line: Value = serde_json::from_str(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        line["context"]["session"],
+        "8cd82df4-9175-4a9d-ab15-ead26cea4602"
+    );
+    assert!(line["workaround"].is_string());
+
+    let md = run_file(&file, &["list", "--format", "md"]);
+    assert!(
+        String::from_utf8(md.stdout)
+            .unwrap()
+            .contains("  - workaround: --retry with </dev/null")
+    );
+}
+
+#[test]
+fn add_captures_git_head_and_branch_inside_a_repo() {
+    let temp = TempDir::new().unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(temp.path())
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false"
+                ])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "trunk"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    let head = String::from_utf8(
+        std::process::Command::new("git")
+            .current_dir(temp.path())
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let output = command()
+        .current_dir(temp.path())
+        .args(["add", "in a repo"])
+        .output()
+        .unwrap();
+    let context = success::<AddData>(&output).data.record.context.unwrap();
+    assert_eq!(context.git_head.as_deref(), Some(head.trim()));
+    assert_eq!(context.git_branch.as_deref(), Some("trunk"));
+    assert_eq!(context.session, None);
+
+    let output = command()
+        .current_dir(temp.path())
+        .env("PATH", "")
+        .args(["add", "git missing"])
+        .output()
+        .unwrap();
+    let added = success::<AddData>(&output);
+    assert!(added.data.record.context.is_none());
+    assert!(
+        added
+            .meta
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("git_context:"))
+    );
+}
+
+#[test]
+fn records_without_workaround_or_context_omit_both_keys() {
+    let temp = TempDir::new().unwrap();
+    if temp_has_git_ancestor(&temp) {
+        return;
+    }
+    let file = temp.path().join("cuts.jsonl");
+    let output = command()
+        .current_dir(temp.path())
+        .arg("--file")
+        .arg(&file)
+        .args(["add", "plain"])
+        .output()
+        .unwrap();
+    success::<AddData>(&output);
+    let line: Value = serde_json::from_str(std::fs::read_to_string(&file).unwrap().trim()).unwrap();
+    assert!(line.get("workaround").is_none());
+    assert!(line.get("context").is_none());
 }
 
 #[test]
@@ -940,7 +1087,23 @@ fn stderr_file_errors_are_structured_and_specific() {
 #[test]
 fn evidence_and_resolve_response_shapes_are_exactly_compatible() {
     let temp = TempDir::new().unwrap();
+    if temp_has_git_ancestor(&temp) {
+        return;
+    }
     let file = temp.path().join("cuts.jsonl");
+    // Run outside any git repo so the auto-captured context is absent too.
+    let run_file = |file: &Path, args: &[&str]| {
+        command()
+            .current_dir(temp.path())
+            .arg("--file")
+            .arg(file)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let add = |file: &Path, text: &str| -> SuccessEnvelope<AddData> {
+        success(&run_file(file, &["add", text, "--agent", "tester"]))
+    };
     let added = add(&file, "no evidence");
     let add_json: Value =
         serde_json::from_slice(&run_file(&file, &["add", "another", "--agent", "tester"]).stdout)
