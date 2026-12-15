@@ -49,6 +49,21 @@ pub struct CutRecord {
     pub repo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<Evidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workaround: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Context>,
+}
+
+/// Where the cut was filed, captured automatically so a reviewer can trace it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Context {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +198,23 @@ pub fn compute_id(
         write!(&mut id, "{byte:02x}").expect("writing to a String cannot fail");
     }
     id
+}
+
+/// Session or thread ID of the filing agent: `--session`, then `PAPERCUTS_SESSION`,
+/// then IDs agent hosts export (`T3CODE_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`).
+pub fn resolve_session(flag: Option<String>) -> Option<String> {
+    flag.into_iter()
+        .chain(
+            [
+                "PAPERCUTS_SESSION",
+                "T3CODE_THREAD_ID",
+                "CLAUDE_CODE_SESSION_ID",
+            ]
+            .into_iter()
+            .filter_map(|key| std::env::var(key).ok()),
+        )
+        .map(|value| value.trim().to_owned())
+        .find(|value| !value.is_empty())
 }
 
 pub fn resolve_agent(flag: Option<String>) -> (String, &'static str) {

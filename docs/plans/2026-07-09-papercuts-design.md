@@ -201,6 +201,12 @@ Wave 2 adds optional cut evidence without changing the v1 identity or fold rules
 
 Evidence is not included in the content-addressed ID. Duplicate cut events remain first-cut-wins, and duplicate-ID `add` returns the first record with a `duplicate_cut` warning stating that later evidence was not stored. Resolve events remain first-resolve-wins. Multi-ID `resolve` may normalize and format-validate arguments before discovery and locking, then performs all state-dependent matching, status checks, and append decisions under one exclusive-lock critical section; one ID retains `{changed,record}`, while two or more IDs return `{changed,records:[...]}` in canonical ID order. Validation failures append nothing.
 
+## Amendments (r5, workaround and context)
+
+- Cut events gain two optional, additive fields: `workaround` (string, best-effort redacted, <= 4096 bytes) and `context` (`{git_head, git_branch, session}`, each omitted when unknown). Contract stays 1: readers already ignore absent optional fields, and old records parse unchanged.
+- Neither field feeds the ID, for the same reason evidence does not: a retry that only adds detail must deduplicate.
+- `context` is read from the environment, not supplied by the agent, so a reviewer can trace a cut to a commit and a conversation without trusting the agent to type them. Git lookups run `git -C <cwd>` only when a repo was discovered and are skipped silently on failure. Session IDs are truncated, not redacted: UUIDs trip the high-entropy redactor.
+
 ## Wave plan
 
 Slimmed foundry (reduced config: Codex authors and fixes, cross-family review via Cursor/Grok, coordinator independently gates and reads riskiest files).

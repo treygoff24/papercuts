@@ -133,6 +133,10 @@ fn write_markdown(items: &[ListItem], warnings: &[String]) -> AppResult<()> {
                 item.cut.text, item.cut.agent, item.cut.ts
             )
             .map_err(|error| AppError::from_io(error, std::path::Path::new("stdout")))?;
+            if let Some(workaround) = &item.cut.workaround {
+                writeln!(output, "  - workaround: {workaround}")
+                    .map_err(|error| AppError::from_io(error, std::path::Path::new("stdout")))?;
+            }
         }
     }
     for warning in warnings {
